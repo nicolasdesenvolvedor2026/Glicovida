@@ -1472,8 +1472,8 @@ async function saveRecord(){
 /* ============ Supabase (login + banco) ============ */
 const SUPA_URL='https://afxrvcxprblzwyvnafmb.supabase.co';
 const SUPA_KEY='sb_publishable_bD3QsLKiJCBX3ywjE3gRcg_U0Gs_QaL';
-const AUTH_KEY='glicovida.auth';
-const SB=(window.supabase&&SUPA_URL)?window.supabase.createClient(SUPA_URL,SUPA_KEY,{auth:{storageKey:AUTH_KEY,persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}}):null;
+const SB=(window.supabase&&SUPA_URL)?window.supabase.createClient(SUPA_URL,SUPA_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}}):null;
+const AUTH_KEYS=['sb-afxrvcxprblzwyvnafmb-auth-token','glicovida.auth']; // chave padrão + chave antiga, limpas no logout
 let authMode='login', authBusy=false, recoveryFlag=false;
 
 function mapProfile(prof){
@@ -1547,7 +1547,7 @@ async function savePasswordReset(){
 async function doLogout(){
   try{ await SB.auth.signOut(); }catch(_){}
   try{ await SB.auth.signOut({scope:'local'}); }catch(_){}
-  try{ localStorage.removeItem(AUTH_KEY); localStorage.removeItem(LS); }catch(_){}
+  try{ AUTH_KEYS.concat([LS]).forEach(k=>localStorage.removeItem(k)); }catch(_){}
   location.reload();   // descarta todo estado em memória e reinicia na tela de login
 }
 
@@ -1566,7 +1566,7 @@ async function delRecord(id){
 
 /* ============ Boot ============ */
 async function boot(){
-  try{ localStorage.removeItem(LS); }catch(_){}   // limpa dados antigos de versões locais
+  try{ localStorage.removeItem(LS); localStorage.removeItem('glicovida.auth'); }catch(_){}   // limpa dados/sessão órfã de versões anteriores
   if(!SB){current='login';render();toast('Não foi possível conectar ao servidor.');return;}
   showLoading('Carregando…');
   try{

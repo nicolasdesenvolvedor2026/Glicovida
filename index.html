@@ -1472,8 +1472,9 @@ async function saveRecord(){
 /* ============ Supabase (login + banco) ============ */
 const SUPA_URL='https://afxrvcxprblzwyvnafmb.supabase.co';
 const SUPA_KEY='sb_publishable_bD3QsLKiJCBX3ywjE3gRcg_U0Gs_QaL';
-const SB=(window.supabase&&SUPA_URL)?window.supabase.createClient(SUPA_URL,SUPA_KEY):null;
-let authMode='login', authBusy=false;
+const AUTH_KEY='glicovida.auth';
+const SB=(window.supabase&&SUPA_URL)?window.supabase.createClient(SUPA_URL,SUPA_KEY,{auth:{storageKey:AUTH_KEY,persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}}):null;
+let authMode='login', authBusy=false, recoveryFlag=false;
 
 function mapProfile(prof){
   return {name:prof.name||'',role:'Paciente Glicovida',age:prof.age,type:prof.diabetes_type||'Tipo 2',
@@ -1530,22 +1531,24 @@ function forgotPass(){
   SB?.auth.resetPasswordForEmail(em,{redirectTo:location.origin+location.pathname}).then(()=>toast('Se o e-mail tiver conta, enviamos um link de acesso.'));
 }
 async function savePasswordReset(){
+  if(!recoveryFlag){toast('Abra o link de recuperação enviado ao seu e-mail.');return;}
   const pw=$('#rc-pass')?.value||'';
   if(pw.length<6){toast('A senha precisa de ao menos 6 caracteres');return;}
   const { error }=await SB.auth.updateUser({password:pw});
   if(error){toast('Não foi possível atualizar a senha. Tente de novo.');return;}
-  try{ await SB.auth.signOut({scope:'others'}); }catch(_){}
+  recoveryFlag=false;
+  const { error:soErr }=await SB.auth.signOut({scope:'others'});
+  if(soErr) toast('Senha trocada, mas pode haver sessões em outros aparelhos. Revise depois.');
   await loadUserData();
   current=STATE.onboarded?'home':(obLoadDraft(),'onboarding');
   render();
-  toast('Senha atualizada! 🎉');
+  if(!soErr) toast('Senha atualizada! 🎉');
 }
 async function doLogout(){
-  try{ const { error }=await SB.auth.signOut(); if(error) await SB.auth.signOut({scope:'local'}); }
-  catch(_){ try{ await SB.auth.signOut({scope:'local'}); }catch(__){} }
-  try{ localStorage.removeItem(LS); }catch(_){}
-  STATE.uid=null;STATE.onboarded=false;STATE.profile=blankProfile();STATE.records=[];
-  authMode='login';current='login';render();
+  try{ await SB.auth.signOut(); }catch(_){}
+  try{ await SB.auth.signOut({scope:'local'}); }catch(_){}
+  try{ localStorage.removeItem(AUTH_KEY); localStorage.removeItem(LS); }catch(_){}
+  location.reload();   // descarta todo estado em memória e reinicia na tela de login
 }
 
 /* ============ Operações de dados ============ */
@@ -1562,22 +1565,22 @@ async function delRecord(id){
 }
 
 /* ============ Boot ============ */
-const IS_RECOVERY=/type=recovery/.test(location.hash)||/type=recovery/.test(location.search);
 async function boot(){
   try{ localStorage.removeItem(LS); }catch(_){}   // limpa dados antigos de versões locais
   if(!SB){current='login';render();toast('Não foi possível conectar ao servidor.');return;}
   showLoading('Carregando…');
   try{
-    if(IS_RECOVERY){current='recovery';render();return;}
     const { data:{ session } }=await SB.auth.getSession();
+    if(recoveryFlag){current='recovery';render();return;}   // link de recuperação já detectado
     if(!session){current='login';render();return;}
     await loadUserData();
+    if(recoveryFlag){current='recovery';render();return;}
     current=STATE.onboarded?'home':(obLoadDraft(),'onboarding');
     render();
   }catch(e){console.warn(e);current='login';render();toast('Erro ao carregar. Tente de novo.');}
 }
 SB?.auth.onAuthStateChange((event)=>{
-  if(event==='PASSWORD_RECOVERY'){current='recovery';render();return;}
+  if(event==='PASSWORD_RECOVERY'){recoveryFlag=true;current='recovery';render();return;}
   if(event==='SIGNED_OUT'){try{localStorage.removeItem(LS);}catch(_){}STATE.uid=null;STATE.onboarded=false;STATE.profile=blankProfile();STATE.records=[];authMode='login';current='login';render();}
 });
 boot();

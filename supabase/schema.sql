@@ -35,3 +35,8 @@ create policy "med_insert_own" on public.readings for insert with check (auth.ui
 create policy "med_update_own" on public.readings for update using (auth.uid() = user_id) with check (auth.uid() = user_id);
 create policy "med_delete_own" on public.readings for delete using (auth.uid() = user_id);
 create index if not exists readings_user_measured_idx on public.readings (user_id, measured_at);
+
+-- PERMISSÕES: liberar o papel do usuário logado (a RLS acima ainda restringe por linha).
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on public.profiles to authenticated;
+grant select, insert, update, delete on public.readings to authenticated;

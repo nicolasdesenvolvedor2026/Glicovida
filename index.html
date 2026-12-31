@@ -2,6 +2,7 @@
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://afxrvcxprblzwyvnafmb.supabase.co https://cdn.jsdelivr.net; base-uri 'self'; object-src 'none'; form-action 'self'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Glicovida</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -15,7 +16,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" type="image/png" href="icon-192.png">
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0/dist/umd/supabase.js" integrity="sha384-8iyj9fdzaHyaEbnrpV+/XO7DfQDpyCLUCXjvf8ZUSCdo2V6Tl2aFEkgp+PKsaN+p" crossorigin="anonymous"></script>
 <style>
 :root{
   --navy:#0e2a66; --navy-deep:#0a2350; --ink:#13235a;
@@ -717,6 +718,7 @@ function bottomNav(active){
 /* ============ Telas ============ */
 function render(){
   if(current==='login') return renderLogin();
+  if(current==='recovery') return renderRecovery();
   if(current==='onboarding') return renderOnboarding();
   if(current==='home') return renderHome();
   if(current==='register') return renderRegister();
@@ -749,6 +751,18 @@ function renderLogin(){
       </div>
     </div>
   </section>`;
+}
+
+function renderRecovery(){
+  app.innerHTML=`<section class="screen active"><div class="login">
+    <div class="logo-big">${I.logo}</div>
+    <div class="wm"><span style="color:var(--navy)">Glico</span><span style="color:var(--teal)">vida</span></div>
+    <div class="welcome">Nova senha</div>
+    <div class="tag" style="margin-bottom:6px">Defina uma nova senha para a sua conta.</div>
+    <div class="field">${I.lock}<input id="rc-pass" type="password" placeholder="Nova senha (mín. 6)" autocomplete="new-password">
+      <button class="eye" data-act="toggle-eye" aria-label="Mostrar senha">${I.eye}</button></div>
+    <button class="btn primary" data-act="save-newpass">${I.checkplain} Salvar nova senha</button>
+  </div></section>`;
 }
 
 /* ============ Boas-vindas (questionário) ============ */
@@ -1410,9 +1424,10 @@ app.addEventListener('click',e=>{
   }
   const act=e.target.closest('[data-act]'); if(!act)return;
   const a=act.dataset.act;
-  if(a==='toggle-eye'){const i=$('#lg-pass');if(i){i.type=i.type==='password'?'text':'password';act.innerHTML=i.type==='password'?I.eye:I.eyeoff;}return;}
+  if(a==='toggle-eye'){const i=act.closest('.field')?.querySelector('input');if(i){i.type=i.type==='password'?'text':'password';act.innerHTML=i.type==='password'?I.eye:I.eyeoff;}return;}
   if(a==='login'){loginSubmit();return;}
   if(a==='signup'){signupSubmit();return;}
+  if(a==='save-newpass'){savePasswordReset();return;}
   if(a==='auth-switch'){authMode=authMode==='login'?'signup':'login';render();return;}
   if(a==='ob-type'){obCollect();obDraft.type=act.dataset.type;render();return;}
   if(a==='ob-next'){obCollect();if(!obValidate())return;obStep++;render();const sc=$('.screen.active .scroll');if(sc)sc.scrollTop=0;return;}
@@ -1436,7 +1451,7 @@ app.addEventListener('click',e=>{
     let mn=parseInt($('#set-min').value,10),mx=parseInt($('#set-max').value,10);
     if(isNaN(mn)||isNaN(mx)||mn>=mx){toast('Confira os limites da faixa');return;}
     saveRange(mn,mx);return;}
-  if(a==='logout'){SB?.auth.signOut();return;}
+  if(a==='logout'){doLogout();return;}
   if(a==='cal'){histMode='custom';render();return;}
 });
 
@@ -1512,7 +1527,25 @@ async function signupSubmit(){
 function forgotPass(){
   const em=($('#lg-email')?.value||'').trim();
   if(!em){toast('Digite seu e-mail primeiro');return;}
-  SB?.auth.resetPasswordForEmail(em).then(()=>toast('Se o e-mail tiver conta, enviamos um link de acesso.'));
+  SB?.auth.resetPasswordForEmail(em,{redirectTo:location.origin+location.pathname}).then(()=>toast('Se o e-mail tiver conta, enviamos um link de acesso.'));
+}
+async function savePasswordReset(){
+  const pw=$('#rc-pass')?.value||'';
+  if(pw.length<6){toast('A senha precisa de ao menos 6 caracteres');return;}
+  const { error }=await SB.auth.updateUser({password:pw});
+  if(error){toast('Não foi possível atualizar a senha. Tente de novo.');return;}
+  try{ await SB.auth.signOut({scope:'others'}); }catch(_){}
+  await loadUserData();
+  current=STATE.onboarded?'home':(obLoadDraft(),'onboarding');
+  render();
+  toast('Senha atualizada! 🎉');
+}
+async function doLogout(){
+  try{ const { error }=await SB.auth.signOut(); if(error) await SB.auth.signOut({scope:'local'}); }
+  catch(_){ try{ await SB.auth.signOut({scope:'local'}); }catch(__){} }
+  try{ localStorage.removeItem(LS); }catch(_){}
+  STATE.uid=null;STATE.onboarded=false;STATE.profile=blankProfile();STATE.records=[];
+  authMode='login';current='login';render();
 }
 
 /* ============ Operações de dados ============ */
@@ -1522,17 +1555,20 @@ async function saveRange(mn,mx){
   toast(error?'Erro ao salvar a faixa':'Faixa ideal atualizada');
 }
 async function delRecord(id){
-  const { error }=await SB.from('readings').delete().eq('id',id);
+  const { error }=await SB.from('readings').delete().eq('id',id).eq('user_id',STATE.uid);
   if(error){toast('Erro ao excluir a medição');return;}
   STATE.records=STATE.records.filter(r=>String(r.id)!==String(id));
   closeSheet();render();toast('Medição excluída');
 }
 
 /* ============ Boot ============ */
+const IS_RECOVERY=/type=recovery/.test(location.hash)||/type=recovery/.test(location.search);
 async function boot(){
+  try{ localStorage.removeItem(LS); }catch(_){}   // limpa dados antigos de versões locais
   if(!SB){current='login';render();toast('Não foi possível conectar ao servidor.');return;}
   showLoading('Carregando…');
   try{
+    if(IS_RECOVERY){current='recovery';render();return;}
     const { data:{ session } }=await SB.auth.getSession();
     if(!session){current='login';render();return;}
     await loadUserData();
@@ -1541,7 +1577,8 @@ async function boot(){
   }catch(e){console.warn(e);current='login';render();toast('Erro ao carregar. Tente de novo.');}
 }
 SB?.auth.onAuthStateChange((event)=>{
-  if(event==='SIGNED_OUT'){STATE.uid=null;STATE.onboarded=false;STATE.profile=blankProfile();STATE.records=[];authMode='login';current='login';render();}
+  if(event==='PASSWORD_RECOVERY'){current='recovery';render();return;}
+  if(event==='SIGNED_OUT'){try{localStorage.removeItem(LS);}catch(_){}STATE.uid=null;STATE.onboarded=false;STATE.profile=blankProfile();STATE.records=[];authMode='login';current='login';render();}
 });
 boot();
 </script>

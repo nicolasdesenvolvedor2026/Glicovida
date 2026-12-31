@@ -7,6 +7,15 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800;900&display=swap" rel="stylesheet">
+<meta name="theme-color" content="#0e2a66">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Glicovida">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" type="image/png" href="icon-192.png">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <style>
 :root{
   --navy:#0e2a66; --navy-deep:#0a2350; --ink:#13235a;
@@ -449,16 +458,11 @@ function startOfDay(d){const x=new Date(d);x.setHours(0,0,0,0);return x;}
 function addDays(d,n){const x=new Date(d);x.setDate(x.getDate()+n);return x;}
 
 /* ============ Storage + seed ============ */
+function blankProfile(){return {name:'',role:'Paciente Glicovida',age:null,type:'Tipo 2',weight:null,height:null,range:[70,180],goal:'Manter a glicose na faixa ideal'};}
 function load(){
-  let s=null; try{s=JSON.parse(localStorage.getItem(LS));}catch(e){}
-  if(!s||!s.records){
-    s={session:false,remember:false,onboarded:false,
-       profile:{name:'',role:'Paciente Glicovida',age:null,type:'Tipo 2',weight:null,height:null,range:[70,180],goal:'Manter a glicose na faixa ideal'},
-       records:[]};
-  }
-  return s;
+  return {uid:null,session:false,remember:false,onboarded:false,profile:blankProfile(),records:[]};
 }
-function save(){localStorage.setItem(LS,JSON.stringify(STATE));}
+function save(){/* os dados agora ficam na conta do usuário (Supabase); sem gravação local */}
 function seed(){
   const recs=[]; const rng=mulberry32(20261230); let id=1;
   const today=startOfDay(new Date());
@@ -725,20 +729,24 @@ function render(){
 function screenWrap(inner){app.innerHTML=`<section class="screen active">${inner}</section>${app._sheet||''}`;}
 
 function renderLogin(){
+  const signup=authMode==='signup';
   app.innerHTML=`<section class="screen active">
     <div class="login">
       <div class="logo-big">${I.logo}</div>
       <div class="wm"><span style="color:var(--navy)">Glico</span><span style="color:var(--teal)">vida</span></div>
       <div class="tag">Sua saúde acompanhada todos os dias.</div>
-      <div class="welcome">Bem-vindo(a)!</div>
-      <div class="field">${I.person}<input id="lg-user" type="text" placeholder="Seu CPF ou E-mail" autocomplete="username"></div>
-      <div class="field">${I.lock}<input id="lg-pass" type="password" placeholder="Sua senha" autocomplete="current-password">
+      <div class="welcome">${signup?'Criar sua conta':'Bem-vindo(a)!'}</div>
+      <div class="field">${I.person}<input id="lg-email" type="email" inputmode="email" placeholder="Seu e-mail" autocomplete="email" autocapitalize="none" spellcheck="false"></div>
+      <div class="field">${I.lock}<input id="lg-pass" type="password" placeholder="${signup?'Crie uma senha (mín. 6)':'Sua senha'}" autocomplete="${signup?'new-password':'current-password'}">
         <button class="eye" data-act="toggle-eye" aria-label="Mostrar senha">${I.eye}</button></div>
-      <div class="login-row">
-        <label class="check"><input type="checkbox" id="lg-remember" ${STATE.remember?'checked':''}> Lembrar meu acesso</label>
+      ${signup?'':`<div class="login-row" style="justify-content:flex-end">
         <a class="forgot" data-act="forgot">Esqueceu sua senha?</a>
+      </div>`}
+      <button class="btn primary" data-act="${signup?'signup':'login'}">${I.enter} ${signup?'Criar conta':'Entrar'}</button>
+      <div class="login-switch" style="text-align:center;margin-top:16px;font-weight:700;color:var(--support)">
+        ${signup?'Já tem conta?':'Ainda não tem conta?'}
+        <a data-act="auth-switch" style="color:var(--blue);font-weight:800;cursor:pointer">${signup?'Entrar':'Criar conta'}</a>
       </div>
-      <button class="btn primary" data-act="login">${I.enter} Entrar</button>
     </div>
   </section>`;
 }
@@ -832,20 +840,17 @@ function obValidate(){
   }
   return true;
 }
-function obFinish(){
+async function obFinish(){
   obCollect(); if(!obValidate())return;
-  const p=STATE.profile;
-  p.name=obDraft.name.trim();
-  p.type=obDraft.type;
-  p.age=parseInt(obDraft.age,10);
-  p.weight=+String(obDraft.weight).replace(',','.');
-  p.height=parseInt(obDraft.height,10);
-  p.range=[parseInt(obDraft.min,10),parseInt(obDraft.max,10)];
-  p.goal=(obDraft.goal||'').trim()||'Manter a glicose na faixa ideal';
-  p.role='Paciente Glicovida';
-  STATE.onboarded=true; save();
+  const prof={id:STATE.uid,name:obDraft.name.trim(),diabetes_type:obDraft.type,
+    age:parseInt(obDraft.age,10),weight:+String(obDraft.weight).replace(',','.'),
+    height:parseInt(obDraft.height,10),range_min:parseInt(obDraft.min,10),range_max:parseInt(obDraft.max,10),
+    goal:(obDraft.goal||'').trim()||'Manter a glicose na faixa ideal',updated_at:new Date().toISOString()};
+  const { error }=await SB.from('profiles').upsert(prof);
+  if(error){toast('Erro ao salvar o perfil. Tente de novo.');return;}
+  STATE.profile=mapProfile(prof); STATE.onboarded=true;
   nav('home');
-  toast('Perfil pronto! Bem-vindo(a), '+p.name.split(' ')[0]+' 🎉');
+  toast('Perfil pronto! Bem-vindo(a), '+STATE.profile.name.split(' ')[0]+' 🎉');
 }
 
 function renderHome(){
@@ -1150,13 +1155,8 @@ function renderSettings(){
       </div>
     </div>
     <button class="btn primary block" data-act="save-range" style="margin-top:4px">${I.checkplain} Salvar faixa</button>
-    <div class="set-row" style="margin-top:14px">
-      <span class="ic" style="color:var(--support)">${I.reset}</span>
-      <div class="col"><div class="k">Restaurar dados de exemplo</div><div class="d">Recria as medições de demonstração</div></div>
-      <button class="link" style="color:var(--blue);font-weight:800" data-act="reset-data">Restaurar</button>
-    </div>
-    <button class="btn outline block" data-act="logout" style="margin-top:14px">${I.logout} Sair da Conta</button>
-    <p class="note-sm">Glicovida • app pessoal. Seus dados ficam salvos só neste aparelho (no navegador).</p>
+    <button class="btn outline block" data-act="logout" style="margin-top:18px">${I.logout} Sair da Conta</button>
+    <p class="note-sm">Glicovida • seus dados ficam salvos com segurança na sua conta e sincronizam entre os seus aparelhos.</p>
   </div>
   ${bottomNav('settings')}`;
   screenWrap(inner);
@@ -1411,12 +1411,14 @@ app.addEventListener('click',e=>{
   const act=e.target.closest('[data-act]'); if(!act)return;
   const a=act.dataset.act;
   if(a==='toggle-eye'){const i=$('#lg-pass');if(i){i.type=i.type==='password'?'text':'password';act.innerHTML=i.type==='password'?I.eye:I.eyeoff;}return;}
-  if(a==='login'){doLogin();return;}
+  if(a==='login'){loginSubmit();return;}
+  if(a==='signup'){signupSubmit();return;}
+  if(a==='auth-switch'){authMode=authMode==='login'?'signup':'login';render();return;}
   if(a==='ob-type'){obCollect();obDraft.type=act.dataset.type;render();return;}
   if(a==='ob-next'){obCollect();if(!obValidate())return;obStep++;render();const sc=$('.screen.active .scroll');if(sc)sc.scrollTop=0;return;}
   if(a==='ob-back'){obCollect();if(obStep>0)obStep--;render();const sc=$('.screen.active .scroll');if(sc)sc.scrollTop=0;return;}
   if(a==='ob-finish'){obFinish();return;}
-  if(a==='forgot'){toast('App pessoal — sem senha. É só entrar.');return;}
+  if(a==='forgot'){forgotPass();return;}
   if(a==='bell'){toast('1 lembrete: registre sua glicose de hoje.');return;}
   if(a==='expand-chart'){openChartModal(act.dataset.src);return;}
   if(a==='close-cmodal'){closeChartModal();return;}
@@ -1427,42 +1429,121 @@ app.addEventListener('click',e=>{
   if(a==='st-count'){statSheet('count');return;}
   if(a==='st-pct'){statSheet('pct');return;}
   if(a==='close-sheet'){closeSheet();return;}
-  if(a==='del-rec'){STATE.records=STATE.records.filter(r=>r.id!=act.dataset.id);save();closeSheet();render();toast('Medição excluída');return;}
+  if(a==='del-rec'){delRecord(act.dataset.id);return;}
   if(a==='export-excel'){exportExcel(act);return;}
   if(a==='export-pdf'){exportPDF(act);return;}
   if(a==='save-range'){
     let mn=parseInt($('#set-min').value,10),mx=parseInt($('#set-max').value,10);
     if(isNaN(mn)||isNaN(mx)||mn>=mx){toast('Confira os limites da faixa');return;}
-    STATE.profile.range=[mn,mx];save();render();toast('Faixa ideal atualizada');return;}
-  if(a==='reset-data'){STATE.records=seed();save();render();toast('Dados de exemplo restaurados');return;}
-  if(a==='logout'){STATE.session=false;STATE.remember=false;save();nav('login');return;}
+    saveRange(mn,mx);return;}
+  if(a==='logout'){SB?.auth.signOut();return;}
   if(a==='cal'){histMode='custom';render();return;}
 });
 
-function doLogin(){
-  STATE.remember=$('#lg-remember')?.checked||false;
-  STATE.session=true;save();
-  if(!STATE.onboarded){obStep=0;obLoadDraft();nav('onboarding');return;}
-  nav('home');
-}
-function saveRecord(){
+async function saveRecord(){
   const v=parseInt($('#reg-val').value,10);
   if(isNaN(v)||v<=0||v>900){toast('Digite um valor de glicose válido');$('#reg-val').focus();return;}
   const dtEl=$('#reg-dt'); let d=new Date(dtEl.value); if(isNaN(d))d=new Date();
   const note=$('#reg-note').value.trim();
-  const id=(STATE.records.reduce((m,r)=>Math.max(m,r.id),0)||0)+1;
-  STATE.records.push({id,value:v,dt:isoLocal(d),note});
-  save();
+  const { error }=await SB.from('readings').insert({user_id:STATE.uid,value:v,measured_at:d.toISOString(),note});
+  if(error){toast('Erro ao salvar a medição. Tente de novo.');return;}
+  await reloadReadings();
   const c=classify(v);
   histMode='diario'; app._showAll=false;
   nav('history');
   toast(`Registrado: ${v} mg/dL • ${c.full}`);
 }
 
+/* ============ Supabase (login + banco) ============ */
+const SUPA_URL='https://afxrvcxprblzwyvnafmb.supabase.co';
+const SUPA_KEY='sb_publishable_bD3QsLKiJCBX3ywjE3gRcg_U0Gs_QaL';
+const SB=(window.supabase&&SUPA_URL)?window.supabase.createClient(SUPA_URL,SUPA_KEY):null;
+let authMode='login', authBusy=false;
+
+function mapProfile(prof){
+  return {name:prof.name||'',role:'Paciente Glicovida',age:prof.age,type:prof.diabetes_type||'Tipo 2',
+    weight:prof.weight,height:prof.height,range:[prof.range_min??70,prof.range_max??180],
+    goal:prof.goal||'Manter a glicose na faixa ideal'};
+}
+async function reloadReadings(){
+  const { data:rows,error }=await SB.from('readings').select('*').eq('user_id',STATE.uid).order('measured_at',{ascending:true});
+  if(error){console.warn('readings',error);return;}
+  STATE.records=(rows||[]).map(r=>({id:r.id,value:r.value,dt:isoLocal(new Date(r.measured_at)),note:r.note||''}));
+}
+async function loadUserData(){
+  const { data:{ user } }=await SB.auth.getUser();
+  STATE.uid=user?.id||null;
+  if(!STATE.uid){STATE.onboarded=false;STATE.profile=blankProfile();STATE.records=[];return;}
+  const { data:prof }=await SB.from('profiles').select('*').eq('id',STATE.uid).maybeSingle();
+  if(prof&&prof.name){STATE.profile=mapProfile(prof);STATE.onboarded=true;}
+  else{STATE.profile=blankProfile();STATE.onboarded=false;}
+  await reloadReadings();
+}
+function showLoading(msg){app.innerHTML=`<section class="screen active"><div class="login"><div class="logo-big">${I.logo}</div><div class="wm"><span style="color:var(--navy)">Glico</span><span style="color:var(--teal)">vida</span></div><div class="tag">${esc(msg||'Carregando…')}</div></div></section>`;}
+
+/* ============ Autenticação ============ */
+async function loginSubmit(){
+  if(authBusy||!SB)return;
+  const em=($('#lg-email')?.value||'').trim(), pw=$('#lg-pass')?.value||'';
+  if(!em||!pw){toast('Preencha e-mail e senha');return;}
+  authBusy=true;
+  const { error }=await SB.auth.signInWithPassword({email:em,password:pw});
+  authBusy=false;
+  if(error){toast(/confirm/i.test(error.message)?'Confirme seu e-mail antes de entrar.':'E-mail ou senha incorretos.');return;}
+  showLoading('Entrando…');
+  await loadUserData();
+  current=STATE.onboarded?'home':(obLoadDraft(),'onboarding');
+  render();
+}
+async function signupSubmit(){
+  if(authBusy||!SB)return;
+  const em=($('#lg-email')?.value||'').trim(), pw=$('#lg-pass')?.value||'';
+  if(!/^\S+@\S+\.\S+$/.test(em)){toast('Digite um e-mail válido');return;}
+  if(pw.length<6){toast('A senha precisa de ao menos 6 caracteres');return;}
+  authBusy=true;
+  const { data,error }=await SB.auth.signUp({email:em,password:pw});
+  authBusy=false;
+  if(error){toast(/registered|already|exists/i.test(error.message)?'Esse e-mail já tem conta. Tente entrar.':'Não foi possível criar a conta.');return;}
+  if(!data.session){toast('Conta criada! Confirme pelo link no seu e-mail e depois entre.');authMode='login';render();return;}
+  showLoading('Criando sua conta…');
+  await loadUserData();
+  obStep=0;obLoadDraft();current='onboarding';render();
+}
+function forgotPass(){
+  const em=($('#lg-email')?.value||'').trim();
+  if(!em){toast('Digite seu e-mail primeiro');return;}
+  SB?.auth.resetPasswordForEmail(em).then(()=>toast('Se o e-mail tiver conta, enviamos um link de acesso.'));
+}
+
+/* ============ Operações de dados ============ */
+async function saveRange(mn,mx){
+  STATE.profile.range=[mn,mx];render();
+  const { error }=await SB.from('profiles').update({range_min:mn,range_max:mx,updated_at:new Date().toISOString()}).eq('id',STATE.uid);
+  toast(error?'Erro ao salvar a faixa':'Faixa ideal atualizada');
+}
+async function delRecord(id){
+  const { error }=await SB.from('readings').delete().eq('id',id);
+  if(error){toast('Erro ao excluir a medição');return;}
+  STATE.records=STATE.records.filter(r=>String(r.id)!==String(id));
+  closeSheet();render();toast('Medição excluída');
+}
+
 /* ============ Boot ============ */
-if(STATE.session && STATE.remember){ current = STATE.onboarded ? 'home' : (obLoadDraft(),'onboarding'); }
-else current='login';
-render();
+async function boot(){
+  if(!SB){current='login';render();toast('Não foi possível conectar ao servidor.');return;}
+  showLoading('Carregando…');
+  try{
+    const { data:{ session } }=await SB.auth.getSession();
+    if(!session){current='login';render();return;}
+    await loadUserData();
+    current=STATE.onboarded?'home':(obLoadDraft(),'onboarding');
+    render();
+  }catch(e){console.warn(e);current='login';render();toast('Erro ao carregar. Tente de novo.');}
+}
+SB?.auth.onAuthStateChange((event)=>{
+  if(event==='SIGNED_OUT'){STATE.uid=null;STATE.onboarded=false;STATE.profile=blankProfile();STATE.records=[];authMode='login';current='login';render();}
+});
+boot();
 </script>
 </body>
 </html>
